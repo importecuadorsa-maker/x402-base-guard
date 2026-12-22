@@ -1,0 +1,7 @@
+name = "x402-base-guard"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+X402_FACILITATOR_URL = "https://facilitator.payai.network"
+BASE_RPC_URL = "https://mainnet.base.org"
