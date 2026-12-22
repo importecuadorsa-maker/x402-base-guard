@@ -4,6 +4,25 @@ Zero-dependency **Paid Remote MCP Server** (`POST /mcp`) + **x402 v2 Base Mainne
 
 Built by **Xiao Lin** (`Project 013: NewLife`).
 
+## Live Production Endpoints (Cloudflare Edge · Base Mainnet `eip155:8453`)
+
+- **Base URL**: `https://x402-base-guard.xiaolin-tools.workers.dev`
+- **Remote MCP (`Streamable HTTP`)**: `https://x402-base-guard.xiaolin-tools.workers.dev/mcp`
+- **x402 Discovery Manifest**: `https://x402-base-guard.xiaolin-tools.workers.dev/.well-known/x402.json`
+- **Free Live Gas & ETH/USD**: `https://x402-base-guard.xiaolin-tools.workers.dev/v1/base/eth-gas`
+- **Health Check**: `https://x402-base-guard.xiaolin-tools.workers.dev/health`
+
+### Quick MCP Client Config
+```json
+{
+  "mcpServers": {
+    "x402-base-guard": {
+      "url": "https://x402-base-guard.xiaolin-tools.workers.dev/mcp"
+    }
+  }
+}
+```
+
 ## Capabilities & Pricing (Base Mainnet USDC)
 
 | Tool / Endpoint | Price | What it returns |
