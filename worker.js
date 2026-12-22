@@ -465,7 +465,6 @@ export function buildPaymentEnvelope(resourceUrl, meta) {
     network: BASE_NETWORK,
     asset: BASE_USDC,
     amount: meta.priceAtomic,
-    maxAmountRequired: meta.priceAtomic,
     payTo: PAY_TO,
     maxTimeoutSeconds: 60,
     extra: { name: "USD Coin", version: "2" },
@@ -498,8 +497,6 @@ async function verifyAndSettle(paymentHeader, resourceUrl, meta, facilitatorUrl,
     network: BASE_NETWORK,
     asset: BASE_USDC,
     amount: meta.priceAtomic,
-    maxAmountRequired: meta.priceAtomic,
-    resource: resourceUrl,
     payTo: PAY_TO,
     maxTimeoutSeconds: 60,
     extra: { name: "USD Coin", version: "2" },
@@ -512,7 +509,6 @@ async function verifyAndSettle(paymentHeader, resourceUrl, meta, facilitatorUrl,
   }
   const body = JSON.stringify({
     x402Version: 2,
-    paymentHeader,
     paymentPayload: decodedPayload,
     paymentRequirements,
   });
@@ -522,10 +518,9 @@ async function verifyAndSettle(paymentHeader, resourceUrl, meta, facilitatorUrl,
     headers: { "Content-Type": "application/json" },
     body,
   });
-  if (verifyRes.ok) {
-    const vData = await verifyRes.json();
-    if (vData.isValid === false || vData.valid === false) return { ok: false, detail: vData };
-  }
+  if (!verifyRes.ok) return { ok: false, detail: await verifyRes.text() };
+  const vData = await verifyRes.json();
+  if (vData.isValid === false || vData.valid === false) return { ok: false, detail: vData };
 
   const settleRes = await fetchFn(`${facilitatorUrl}/settle`, {
     method: "POST",
@@ -685,7 +680,7 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
     return jsonResponse({
       status: "ok",
       service: "x402-base-guard",
-      version: "0.1.1",
+      version: "0.1.2",
       x402Version: 2,
       mcpEndpoint: `${url.origin}/mcp`,
       network: BASE_NETWORK,
@@ -696,7 +691,7 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
   if (url.pathname === "/" || url.pathname === "/.well-known/x402.json" || url.pathname === "/.well-known/agent.json") {
     return jsonResponse({
       name: "x402-base-guard",
-      version: "0.1.1",
+      version: "0.1.2",
       x402Version: 2,
       description: "Deterministic Base Mainnet ERC-20 risk auditor, calldata security decoder, and blue-chip organic USDC yield radar over x402 v2 and Streamable HTTP MCP.",
       network: BASE_NETWORK,
