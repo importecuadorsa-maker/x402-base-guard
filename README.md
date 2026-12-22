@@ -11,6 +11,7 @@ Built by **Xiao Lin** (`Project 013: NewLife`).
 - **x402 Discovery Manifest**: `https://x402-base-guard.xiaolin-tools.workers.dev/.well-known/x402.json`
 - **Free Live Gas & ETH/USD**: `https://x402-base-guard.xiaolin-tools.workers.dev/v1/base/eth-gas`
 - **Health Check**: `https://x402-base-guard.xiaolin-tools.workers.dev/health`
+- [Radar Cripto Omega x402 Suite](https://tryponcho.com/m/x402.omegascriptsvip.com) ([GitHub](https://github.com/ommega666-lgtm/omega-x402-suite) | [x402scan](https://www.x402scan.com/recipient/0x1f4EE77D40AF1bb7b2B88AEBB34dE41048623E59/resources)) — 8 live x402 v2 pay-per-call endpoints on Base Mainnet (USDC): anti-rug token scanner, domain phishing audit, Base wallet check, headless Chromium Markdown scraper, code security scanner, OCR, and GPU Whisper transcription (`$0.02`–`$0.25` USDC).
 
 ### Quick MCP Client Config
 ```json
