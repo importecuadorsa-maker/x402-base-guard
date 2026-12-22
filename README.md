@@ -1,0 +1,27 @@
+# x402 Base Guard (`x402-base-guard`)
+
+Zero-dependency **Paid Remote MCP Server** (`POST /mcp`) + **x402 v2 Base Mainnet Micro-API** for autonomous AI agents operating on Base (`eip155:8453`).
+
+Built by **Xiao Lin** (`Project 013: NewLife`).
+
+## Capabilities & Pricing (Base Mainnet USDC)
+
+| Tool / Endpoint | Price | What it returns |
+| :--- | :--- | :--- |
+| `base_gas_and_eth_price` (`GET /v1/base/eth-gas`) | **Free** | Live Base block number, gas price (Gwei), ETH/USD spot price, and ERC-20 transfer cost |
+| `audit_base_erc20` (`GET /v1/base/token-audit?address=0x...`) | **\$0.005 USDC** | Live Base RPC ERC-20 metadata, EIP-1967 proxy detection, bytecode mint/pause/blacklist/fee flags, 0–100 risk score |
+| `decode_base_calldata` (`GET /v1/base/decode-calldata?data=0x...&to=0x...`) | **\$0.003 USDC** | Deterministic EVM selector & ABI decoder flagging unlimited `MAX_UINT256` approvals, `setApprovalForAll`, and unverified spenders |
+| `base_bluechip_usdc_yields` (`GET /v1/base/usdc-yields?min_tvl=5000000`) | **\$0.005 USDC** | Base Mainnet blue-chip USDC pools sorted by organic `apyBase` with reward-subsidy trap flags |
+
+## Remote MCP Discovery (Free `tools/list`, x402-gated `tools/call`)
+
+Connect any Streamable HTTP MCP client to `POST /mcp`:
+- `initialize` and `tools/list` require no auth and no payment.
+- `base_gas_and_eth_price` is free.
+- Paid tools return HTTP `402 Payment Required` with an x402 v2 `PAYMENT-REQUIRED` header and Bazaar discovery schema; retry with `PAYMENT-SIGNATURE` (or `X-PAYMENT`) settled via `https://facilitator.payai.network` to `0x2433dAA9832b62AA506C3691EE40141b549a2f96`.
+
+## Zero-Config Edge Deployment
+
+- **Deno Deploy**: Entrypoint `deno_main.ts`
+- **Cloudflare Workers**: `wrangler deploy` (`wrangler.toml`)
+- **Local tests**: `node test_base_guard.mjs`
