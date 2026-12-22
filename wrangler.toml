@@ -4,4 +4,4 @@ compatibility_date = "2026-12-01"
 
 [vars]
 X402_FACILITATOR_URL = "https://facilitator.payai.network"
-BASE_RPC_URL = "https://mainnet.base.org"
+BASE_RPC_URL = "https://base-rpc.publicnode.com,https://base.drpc.org,https://1rpc.io/base"
