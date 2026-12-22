@@ -12,7 +12,14 @@ export const PAY_TO = "0x2433dAA9832b62AA506C3691EE40141b549a2f96";
 export const BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 export const BASE_NETWORK = "eip155:8453";
 export const DEFAULT_FACILITATOR = "https://facilitator.payai.network";
-export const DEFAULT_BASE_RPC = "https://mainnet.base.org";
+export const DEFAULT_BASE_RPC = "https://base-rpc.publicnode.com";
+export const BASE_RPC_FALLBACKS = [
+  "https://base-rpc.publicnode.com",
+  "https://base.drpc.org",
+  "https://1rpc.io/base",
+  "https://base.llamarpc.com",
+  "https://mainnet.base.org",
+];
 const EIP1967_IMPL_SLOT = "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
 
 const CORS_HEADERS = {
@@ -319,16 +326,40 @@ export function analyzeBytecodeAndMeta({ address, codeHex, implSlotHex, nameHex,
 
 async function rpcBatch(rpcUrl, calls, fetchFn = fetch) {
   const payload = calls.map((c, idx) => ({ jsonrpc: "2.0", id: idx + 1, method: c.method, params: c.params }));
-  const res = await fetchFn(rpcUrl, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) throw new Error(`Base RPC HTTP ${res.status}`);
-  const arr = await res.json();
-  const byId = new Map();
-  for (const item of Array.isArray(arr) ? arr : [arr]) byId.set(item.id, item.result || null);
-  return calls.map((_, idx) => byId.get(idx + 1) ?? null);
+  const configured = String(rpcUrl || "")
+    .split(",")
+    .map((u) => u.trim())
+    .filter(Boolean);
+  const candidates = [];
+  for (const u of [...configured, ...BASE_RPC_FALLBACKS]) {
+    if (!candidates.includes(u)) candidates.push(u);
+  }
+  let lastErr = "Base RPC unavailable";
+  for (const url of candidates) {
+    try {
+      const res = await fetchFn(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "User-Agent": "x402-base-guard/0.1.1" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        lastErr = `Base RPC HTTP ${res.status} (${new URL(url).host})`;
+        continue;
+      }
+      const arr = await res.json();
+      const items = Array.isArray(arr) ? arr : [arr];
+      if (!items.length || items.every((i) => i && i.error && i.result === undefined)) {
+        lastErr = `Base RPC JSON-RPC error (${new URL(url).host})`;
+        continue;
+      }
+      const byId = new Map();
+      for (const item of items) byId.set(item.id, item.result ?? null);
+      return calls.map((_, idx) => byId.get(idx + 1) ?? null);
+    } catch (err) {
+      lastErr = String(err && err.message ? err.message : err);
+    }
+  }
+  throw new Error(lastErr);
 }
 
 export async function runTokenAudit(address, rpcUrl = DEFAULT_BASE_RPC, fetchFn = fetch) {
@@ -654,7 +685,7 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
     return jsonResponse({
       status: "ok",
       service: "x402-base-guard",
-      version: "0.1.0",
+      version: "0.1.1",
       x402Version: 2,
       mcpEndpoint: `${url.origin}/mcp`,
       network: BASE_NETWORK,
@@ -665,7 +696,7 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
   if (url.pathname === "/" || url.pathname === "/.well-known/x402.json" || url.pathname === "/.well-known/agent.json") {
     return jsonResponse({
       name: "x402-base-guard",
-      version: "0.1.0",
+      version: "0.1.1",
       x402Version: 2,
       description: "Deterministic Base Mainnet ERC-20 risk auditor, calldata security decoder, and blue-chip organic USDC yield radar over x402 v2 and Streamable HTTP MCP.",
       network: BASE_NETWORK,
