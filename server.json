@@ -1,0 +1,17 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.importecuadorsa-maker/x402-base-guard",
+  "title": "x402 Base Guard",
+  "description": "Paid Remote MCP & x402 v2 Base Mainnet USDC micro-API for ERC-20 bytecode risk auditing, EVM calldata safety decoding, and blue-chip organic USDC yield screening.",
+  "repository": {
+    "url": "https://github.com/importecuadorsa-maker/x402-base-guard",
+    "source": "github"
+  },
+  "version": "0.1.3",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://x402-base-guard.xiaolin-tools.workers.dev/mcp"
+    }
+  ]
+}
