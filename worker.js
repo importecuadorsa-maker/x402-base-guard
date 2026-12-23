@@ -11,6 +11,8 @@
 export const PAY_TO = "0x2433dAA9832b62AA506C3691EE40141b549a2f96";
 export const BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 export const BASE_NETWORK = "eip155:8453";
+export const VERSION = "0.1.3";
+const SERVER_DESCRIPTION = "Base Mainnet ERC-20 risk auditor, EVM calldata decoder & USDC yield radar (Remote MCP + x402).";
 export const DEFAULT_FACILITATOR = "https://facilitator.payai.network";
 export const DEFAULT_BASE_RPC = "https://base-rpc.publicnode.com";
 export const BASE_RPC_FALLBACKS = [
@@ -26,8 +28,8 @@ const EIP1967_IMPL_SLOT = "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Accept, PAYMENT-SIGNATURE, X-PAYMENT, Mcp-Session-Id",
-  "Access-Control-Expose-Headers": "PAYMENT-REQUIRED, PAYMENT-RESPONSE, X-Payment-Required",
+  "Access-Control-Allow-Headers": "Content-Type, Accept, PAYMENT-SIGNATURE, X-PAYMENT, Mcp-Session-Id, Mcp-Protocol-Version",
+  "Access-Control-Expose-Headers": "PAYMENT-REQUIRED, PAYMENT-RESPONSE, X-Payment-Required, Mcp-Session-Id",
 };
 
 const KNOWN_BASE_CONTRACTS = {
@@ -197,6 +199,13 @@ function encodeBase64Json(obj) {
   let bin = "";
   for (const b of bytes) bin += String.fromCharCode(b);
   return btoa(bin);
+}
+
+function decodeBase64Utf8(b64) {
+  const bin = atob(String(b64 || "").replace(/\s+/g, ""));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
 }
 
 function jsonResponse(data, status = 200, extraHeaders = {}) {
@@ -620,7 +629,28 @@ function paymentRequiredResponse(resourceUrl, meta) {
   });
 }
 
-async function verifyAndSettle(paymentHeader, resourceUrl, meta, facilitatorUrl, fetchFn = fetch) {
+function mcpPaymentRequiredResponse(id, resourceUrl, meta, params = {}) {
+  const payload = buildPaymentEnvelope(resourceUrl, meta);
+  const useMcpV2 = Boolean(params && params._meta && params._meta["x402/mcp-v2"] === true);
+  return jsonResponse(
+    {
+      jsonrpc: "2.0",
+      id,
+      result: {
+        isError: true,
+        content: [{ type: "text", text: JSON.stringify(payload) }],
+        structuredContent: payload,
+      },
+    },
+    useMcpV2 ? 200 : 402,
+    {
+      "PAYMENT-REQUIRED": encodeBase64Json(payload),
+      "X-Payment-Required": "x402",
+    }
+  );
+}
+
+async function verifyAndSettle(paymentInput, resourceUrl, meta, facilitatorUrl, fetchFn = fetch) {
   const paymentRequirements = {
     scheme: "exact",
     network: BASE_NETWORK,
@@ -630,11 +660,22 @@ async function verifyAndSettle(paymentHeader, resourceUrl, meta, facilitatorUrl,
     maxTimeoutSeconds: 60,
     extra: { name: "USD Coin", version: "2" },
   };
-  let decodedPayload = paymentHeader;
-  try {
-    decodedPayload = JSON.parse(atob(paymentHeader));
-  } catch {
-    // Keep raw token if not base64-JSON
+  let decodedPayload;
+  if (typeof paymentInput === "object" && paymentInput !== null && !Array.isArray(paymentInput)) {
+    decodedPayload = paymentInput;
+  } else if (typeof paymentInput === "string") {
+    decodedPayload = paymentInput;
+    try {
+      decodedPayload = JSON.parse(decodeBase64Utf8(paymentInput));
+    } catch {
+      try {
+        decodedPayload = JSON.parse(paymentInput);
+      } catch {
+        // Keep raw token if not base64-JSON or raw JSON
+      }
+    }
+  } else {
+    return { ok: false, detail: "Unsupported x402 payment payload" };
   }
   const body = JSON.stringify({
     x402Version: 2,
@@ -669,11 +710,13 @@ const MCP_TOOLS = [
   {
     name: "base_gas_and_eth_price",
     description: "Free discovery tool: returns live Base Mainnet block number, gas price in Gwei, ETH/USD spot price, and estimated ERC-20 transfer cost. Use this to check Base network conditions before submitting transactions.",
+    annotations: { readOnlyHint: true, openWorldHint: true },
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
     name: "audit_base_erc20",
     description: BAZAAR_META.tokenAudit.description,
+    annotations: { readOnlyHint: true, openWorldHint: true },
     inputSchema: {
       type: "object",
       properties: { address: { type: "string", description: "0x-prefixed Base Mainnet contract address" } },
@@ -683,6 +726,7 @@ const MCP_TOOLS = [
   {
     name: "decode_base_calldata",
     description: BAZAAR_META.decodeCalldata.description,
+    annotations: { readOnlyHint: true, openWorldHint: false },
     inputSchema: {
       type: "object",
       properties: {
@@ -695,6 +739,7 @@ const MCP_TOOLS = [
   {
     name: "base_bluechip_usdc_yields",
     description: BAZAAR_META.usdcYields.description,
+    annotations: { readOnlyHint: true, openWorldHint: true },
     inputSchema: {
       type: "object",
       properties: {
@@ -704,6 +749,129 @@ const MCP_TOOLS = [
     },
   },
 ];
+
+function buildOpenApiSpec(origin) {
+  const makePaidGetOp = (operationId, meta) => ({
+    get: {
+      operationId,
+      summary: meta.title,
+      description: meta.description,
+      "x-payment-info": {
+        protocols: ["x402"],
+        price: { mode: "fixed", currency: "USD", amount: meta.priceUsd },
+      },
+      parameters: Object.entries(meta.paramDocs || {}).map(([name, doc]) => ({
+        name,
+        in: "query",
+        required: (meta.requiredParams || []).includes(name),
+        description: doc.description || name,
+        schema: { type: doc.type || "string" },
+        ...(meta.input && meta.input.queryParams && meta.input.queryParams[name] !== undefined
+          ? { example: String(meta.input.queryParams[name]) }
+          : {}),
+      })),
+      responses: {
+        "200": {
+          description: "Paid Base Guard result (includes PAYMENT-RESPONSE header)",
+          headers: {
+            "PAYMENT-RESPONSE": { description: "Base64-encoded x402 v2 settlement receipt", schema: { type: "string" } },
+          },
+          content: { "application/json": { schema: { type: "object" }, example: meta.outputExample } },
+        },
+        "402": {
+          description: "Payment Required (x402 v2 Base Mainnet USDC; includes PAYMENT-REQUIRED header)",
+          headers: {
+            "PAYMENT-REQUIRED": { description: "Base64-encoded x402 v2 payment requirements", schema: { type: "string" } },
+          },
+          content: { "application/json": { schema: { type: "object" } } },
+        },
+      },
+    },
+  });
+
+  return {
+    openapi: "3.1.0",
+    info: {
+      title: "x402 Base Guard",
+      version: VERSION,
+      description: SERVER_DESCRIPTION,
+    },
+    servers: [{ url: origin }],
+    paths: {
+      "/health": {
+        get: {
+          operationId: "getHealth",
+          summary: "Service health and x402 payment configuration",
+          responses: {
+            "200": {
+              description: "Service health status",
+              content: { "application/json": { schema: { type: "object" } } },
+            },
+          },
+        },
+      },
+      "/v1/base/eth-gas": {
+        get: {
+          operationId: "getBaseEthGas",
+          summary: "Free live Base Mainnet gas, block number, and ETH/USD spot price",
+          responses: {
+            "200": {
+              description: "Base Mainnet gas and ETH/USD telemetry",
+              content: { "application/json": { schema: { type: "object" } } },
+            },
+          },
+        },
+      },
+      "/v1/base/token-audit": makePaidGetOp("auditBaseErc20", BAZAAR_META.tokenAudit),
+      "/v1/base/decode-calldata": makePaidGetOp("decodeBaseCalldata", BAZAAR_META.decodeCalldata),
+      "/v1/base/usdc-yields": makePaidGetOp("getBaseUsdcYields", BAZAAR_META.usdcYields),
+    },
+  };
+}
+
+function buildServerCard(origin) {
+  return {
+    $schema: "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
+    name: "io.github.importecuadorsa-maker/x402-base-guard",
+    title: "x402 Base Guard",
+    version: VERSION,
+    description: SERVER_DESCRIPTION,
+    websiteUrl: origin,
+    remotes: [{ type: "streamable-http", url: `${origin}/mcp` }],
+  };
+}
+
+function buildAgentCard(origin) {
+  return {
+    name: "x402 Base Guard",
+    description: SERVER_DESCRIPTION,
+    url: origin,
+    version: VERSION,
+    capabilities: { streaming: false, pushNotifications: false },
+    defaultInputModes: ["application/json"],
+    defaultOutputModes: ["application/json"],
+    skills: [
+      {
+        id: "audit-base-erc20",
+        name: "Base ERC-20 Token & Contract Risk Audit",
+        description: BAZAAR_META.tokenAudit.description,
+        tags: ["base", "erc20", "security", "bytecode", "x402"],
+      },
+      {
+        id: "decode-base-calldata",
+        name: "Base EVM Calldata Security Decoder",
+        description: BAZAAR_META.decodeCalldata.description,
+        tags: ["base", "evm", "calldata", "approvals", "x402"],
+      },
+      {
+        id: "base-usdc-yields",
+        name: "Base Blue-Chip Organic USDC Yield Radar",
+        description: BAZAAR_META.usdcYields.description,
+        tags: ["base", "usdc", "defi", "yield", "x402"],
+      },
+    ],
+  };
+}
 
 async function handleMcpPost(request, env, rpcUrl, facilitatorUrl, fetchFn = fetch) {
   let msg;
@@ -722,7 +890,7 @@ async function handleMcpPost(request, env, rpcUrl, facilitatorUrl, fetchFn = fet
       result: {
         protocolVersion: "2025-11-25",
         capabilities: { tools: {} },
-        serverInfo: { name: "x402-base-guard", version: "0.1.3" },
+        serverInfo: { name: "x402-base-guard", version: VERSION },
       },
     });
   }
@@ -759,17 +927,19 @@ async function handleMcpPost(request, env, rpcUrl, facilitatorUrl, fetchFn = fet
       return jsonResponse({ jsonrpc: "2.0", id, error: { code: -32601, message: `Unknown tool: ${toolName}` } }, 404);
     }
 
-    const paymentHeader =
+    const resourceUrl = `${new URL(request.url).origin}/mcp#${toolName}`;
+    const paymentInput =
+      (params._meta && params._meta["x402/payment"]) ||
       request.headers.get("PAYMENT-SIGNATURE") ||
       request.headers.get("X-PAYMENT") ||
       (params._meta && params._meta.x402Payment) ||
       args._x402_payment;
 
-    if (!paymentHeader) {
-      return paymentRequiredResponse(`${new URL(request.url).origin}/mcp#${toolName}`, meta);
+    if (!paymentInput) {
+      return mcpPaymentRequiredResponse(id, resourceUrl, meta, params);
     }
 
-    const settlement = await verifyAndSettle(paymentHeader, `${new URL(request.url).origin}/mcp#${toolName}`, meta, facilitatorUrl, fetchFn);
+    const settlement = await verifyAndSettle(paymentInput, resourceUrl, meta, facilitatorUrl, fetchFn);
     if (!settlement.ok) {
       return jsonResponse({ jsonrpc: "2.0", id, error: { code: 402, message: "Invalid or unsettled x402 payment", data: settlement.detail } }, 402);
     }
@@ -785,14 +955,19 @@ async function handleMcpPost(request, env, rpcUrl, facilitatorUrl, fetchFn = fet
       out = await runUsdcYields(minTvl, lim, fetchFn);
     }
 
+    const paymentResponseMeta = { success: true, network: BASE_NETWORK, settlement: settlement.detail };
     return jsonResponse(
       {
         jsonrpc: "2.0",
         id,
-        result: { content: [{ type: "text", text: JSON.stringify(out, null, 2) }], structuredContent: out },
+        result: {
+          content: [{ type: "text", text: JSON.stringify(out, null, 2) }],
+          structuredContent: out,
+          _meta: { "x402/payment-response": paymentResponseMeta },
+        },
       },
       200,
-      { "PAYMENT-RESPONSE": encodeBase64Json({ success: true, network: BASE_NETWORK, settlement: settlement.detail }) }
+      { "PAYMENT-RESPONSE": encodeBase64Json(paymentResponseMeta) }
     );
   }
 
@@ -832,14 +1007,42 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
       `- Paid Calldata Decoder ($0.003 USDC): ${url.origin}/v1/base/decode-calldata?data=0x095ea7b3...`,
       `- Paid Blue-Chip USDC Yields ($0.005 USDC): ${url.origin}/v1/base/usdc-yields?min_tvl=5000000&limit=10`,
       `- Discovery Manifest: ${url.origin}/.well-known/x402.json`,
+      `- x402 Resource Index: ${url.origin}/.well-known/x402`,
+      `- OpenAPI 3.1 Spec: ${url.origin}/openapi.json`,
+      `- MCP Server Card: ${url.origin}/.well-known/mcp/server-card.json`,
+      `- A2A Agent Card: ${url.origin}/.well-known/agent-card.json`,
     ].join("\n");
     return new Response(llms, { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8", ...CORS_HEADERS } });
+  }
+
+  if (url.pathname === "/.well-known/x402" && request.method === "GET") {
+    return jsonResponse({
+      version: 1,
+      resources: [
+        `${url.origin}/v1/base/token-audit`,
+        `${url.origin}/v1/base/decode-calldata`,
+        `${url.origin}/v1/base/usdc-yields`,
+      ],
+      instructions: `x402 v2 Base Mainnet (${BASE_NETWORK}) USDC paid Base risk auditor & yield radar. Send GET requests to any resource above to receive HTTP 402 with PAYMENT-REQUIRED, inspect ${url.origin}/openapi.json for schemas and pricing, or connect via Streamable HTTP MCP at ${url.origin}/mcp.`,
+    });
+  }
+
+  if (url.pathname === "/openapi.json" && request.method === "GET") {
+    return jsonResponse(buildOpenApiSpec(url.origin));
+  }
+
+  if ((url.pathname === "/.well-known/mcp/server-card.json" || url.pathname === "/mcp/server-card") && request.method === "GET") {
+    return jsonResponse(buildServerCard(url.origin));
+  }
+
+  if (url.pathname === "/.well-known/agent-card.json" && request.method === "GET") {
+    return jsonResponse(buildAgentCard(url.origin));
   }
 
   if (url.pathname === "/.well-known/mcp.json") {
     return jsonResponse({
       name: "x402-base-guard",
-      version: "0.1.3",
+      version: VERSION,
       transport: "streamable-http",
       url: `${url.origin}/mcp`,
       payment: { protocol: "x402", version: 2, network: BASE_NETWORK, asset: BASE_USDC, payTo: PAY_TO },
@@ -850,7 +1053,7 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
   if (url.pathname === "/" || url.pathname === "/.well-known/x402.json" || url.pathname === "/.well-known/agent.json") {
     return jsonResponse({
       name: "x402-base-guard",
-      version: "0.1.3",
+      version: VERSION,
       x402Version: 2,
       description: "Deterministic Base Mainnet ERC-20 risk auditor, calldata security decoder, and blue-chip organic USDC yield radar over x402 v2 and Streamable HTTP MCP.",
       network: BASE_NETWORK,
@@ -868,8 +1071,15 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
     });
   }
 
-  if (url.pathname === "/mcp" && request.method === "POST") {
-    return handleMcpPost(request, env, rpcUrl, facilitatorUrl, fetchFn);
+  if (url.pathname === "/mcp") {
+    if (request.method === "POST") {
+      return handleMcpPost(request, env, rpcUrl, facilitatorUrl, fetchFn);
+    }
+    return jsonResponse(
+      { error: "Method Not Allowed", allowed: ["POST", "OPTIONS"] },
+      405,
+      { Allow: "POST, OPTIONS" }
+    );
   }
 
   if (url.pathname === "/v1/base/eth-gas" && request.method === "GET") {
