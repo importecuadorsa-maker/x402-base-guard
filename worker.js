@@ -17,6 +17,7 @@ export const BASE_RPC_FALLBACKS = [
   "https://base-rpc.publicnode.com",
   "https://base.drpc.org",
   "https://1rpc.io/base",
+  "https://base.meowrpc.com",
   "https://base.llamarpc.com",
   "https://mainnet.base.org",
 ];
@@ -417,6 +418,36 @@ export function analyzeBytecodeAndMeta({ address, codeHex, implSlotHex, nameHex,
   };
 }
 
+async function rpcSingleCall(candidates, call, fetchFn = fetch) {
+  let lastErr = "Base RPC unavailable";
+  for (const url of candidates) {
+    try {
+      const res = await fetchFn(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "User-Agent": "x402-base-guard/0.1.4" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: call.method, params: call.params }),
+      });
+      if (!res.ok) {
+        lastErr = `Base RPC HTTP ${res.status} (${new URL(url).host})`;
+        continue;
+      }
+      const data = await res.json();
+      if (data && data.result !== undefined) return data.result;
+      if (data && data.error) {
+        // Contract revert on optional view functions (like owner()) is valid null, not an RPC outage
+        const msg = String(data.error.message || "").toLowerCase();
+        if (msg.includes("revert") || msg.includes("execution")) return null;
+        lastErr = `Base RPC JSON-RPC error (${new URL(url).host}): ${data.error.message || data.error.code}`;
+        continue;
+      }
+      return null;
+    } catch (err) {
+      lastErr = String(err && err.message ? err.message : err);
+    }
+  }
+  throw new Error(lastErr);
+}
+
 async function rpcBatch(rpcUrl, calls, fetchFn = fetch) {
   const payload = calls.map((c, idx) => ({ jsonrpc: "2.0", id: idx + 1, method: c.method, params: c.params }));
   const configured = String(rpcUrl || "")
@@ -432,7 +463,7 @@ async function rpcBatch(rpcUrl, calls, fetchFn = fetch) {
     try {
       const res = await fetchFn(url, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "User-Agent": "x402-base-guard/0.1.1" },
+        headers: { "Content-Type": "application/json", "User-Agent": "x402-base-guard/0.1.4" },
         body: JSON.stringify(payload),
       });
       if (!res.ok) {
@@ -452,7 +483,12 @@ async function rpcBatch(rpcUrl, calls, fetchFn = fetch) {
       lastErr = String(err && err.message ? err.message : err);
     }
   }
-  throw new Error(lastErr);
+  // Fallback when public RPCs reject multi-call JSON-RPC batch arrays (e.g. 7-call token-audit)
+  try {
+    return await Promise.all(calls.map((c) => rpcSingleCall(candidates, c, fetchFn)));
+  } catch (err) {
+    throw new Error(`${lastErr}; single-call fallback failed: ${String(err && err.message ? err.message : err)}`);
+  }
 }
 
 export async function runTokenAudit(address, rpcUrl = DEFAULT_BASE_RPC, fetchFn = fetch) {
