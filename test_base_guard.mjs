@@ -28,14 +28,17 @@ async function runTests() {
   assert.equal(hJson.network, BASE_NETWORK);
   assert.equal(hJson.payTo, PAY_TO);
 
-  // 2. Unpaid x402 REST returns 402 + PAYMENT-REQUIRED + "Use this when" Bazaar metadata
+  // 2. Unpaid x402 REST returns 402 + PAYMENT-REQUIRED + canonical resource + Bazaar schema
   const r402 = await handleRequest(new Request(`https://guard.example/v1/base/token-audit?address=${BASE_USDC}`));
   assert.equal(r402.status, 402);
   assert.ok(r402.headers.get("PAYMENT-REQUIRED"));
   const body402 = await r402.json();
   assert.equal(body402.x402Version, 2);
+  assert.equal(body402.resource.url, "https://guard.example/v1/base/token-audit");
   assert.equal(body402.accepts[0].payTo, PAY_TO);
   assert.ok(body402.extensions.bazaar.info.description.includes("Use this when"));
+  assert.ok(body402.extensions.bazaar.info.input.queryParams.address);
+  assert.equal(body402.extensions.bazaar.schema.properties.input.properties.type.const, "http");
 
   // 3. Calldata decoder flags unlimited approval to unverified spender
   const drainCalldata =
@@ -114,10 +117,14 @@ async function runTests() {
   );
   assert.equal(rPaidUnpaid.status, 402);
 
-  // 8. Paid MCP tools/call with mocked facilitator settlement succeeds with PAYMENT-RESPONSE
-  const mockFetch = async (url) => {
+  // 8. Paid MCP tools/call with mocked facilitator settlement succeeds with PAYMENT-RESPONSE and forwards serverExtensions.bazaar
+  let seenSettleBody = null;
+  const mockFetch = async (url, init) => {
     if (String(url).endsWith("/verify")) return new Response(JSON.stringify({ isValid: true }), { status: 200 });
-    if (String(url).endsWith("/settle")) return new Response(JSON.stringify({ success: true, transaction: "0xmocktx" }), { status: 200 });
+    if (String(url).endsWith("/settle")) {
+      seenSettleBody = JSON.parse(init.body);
+      return new Response(JSON.stringify({ success: true, transaction: "0xmocktx" }), { status: 200 });
+    }
     throw new Error(`Unexpected fetch: ${url}`);
   };
   const rPaidOk = await handleRequest(
@@ -131,10 +138,17 @@ async function runTests() {
   );
   assert.equal(rPaidOk.status, 200);
   assert.ok(rPaidOk.headers.get("PAYMENT-RESPONSE"));
+  assert.ok(seenSettleBody && seenSettleBody.serverExtensions && seenSettleBody.serverExtensions.bazaar);
   const paidJson = await rPaidOk.json();
   assert.equal(paidJson.result.structuredContent.risk_level, "HIGH_UNLIMITED_APPROVAL");
 
-  console.log("ALL 8 x402-base-guard TESTS PASSED");
+  // 9. Discovery /llms.txt and /.well-known/mcp.json work
+  const rLlms = await handleRequest(new Request("https://guard.example/llms.txt"));
+  assert.equal(rLlms.status, 200);
+  const rMcpJson = await handleRequest(new Request("https://guard.example/.well-known/mcp.json"));
+  assert.equal(rMcpJson.status, 200);
+
+  console.log("ALL 9 x402-base-guard TESTS PASSED");
 }
 
 runTests().catch((err) => {
