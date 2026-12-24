@@ -31,6 +31,20 @@ async function runTests() {
   assert.equal(hJson.payTo, PAY_TO);
 
   // 2. Unpaid x402 REST returns 402 + PAYMENT-REQUIRED + canonical resource + Bazaar schema
+  for (const barePath of ["/v1/base/token-audit", "/v1/base/decode-calldata", "/v1/base/usdc-yields"]) {
+    const rBare = await handleRequest(new Request(`https://guard.example${barePath}`));
+    assert.equal(rBare.status, 402);
+    assert.ok(rBare.headers.get("PAYMENT-REQUIRED"));
+  }
+  const rBadAddr = await handleRequest(new Request("https://guard.example/v1/base/token-audit?address=not-hex"));
+  assert.equal(rBadAddr.status, 400);
+  const rPaidMissingAddr = await handleRequest(
+    new Request("https://guard.example/v1/base/token-audit", {
+      headers: { "PAYMENT-SIGNATURE": btoa(JSON.stringify({ sig: "mock" })) },
+    })
+  );
+  assert.equal(rPaidMissingAddr.status, 400);
+
   const r402 = await handleRequest(new Request(`https://guard.example/v1/base/token-audit?address=${BASE_USDC}`));
   assert.equal(r402.status, 402);
   assert.ok(r402.headers.get("PAYMENT-REQUIRED"));
