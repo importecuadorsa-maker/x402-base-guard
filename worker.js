@@ -1093,16 +1093,19 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
   const paidRoutes = {
     "/v1/base/token-audit": {
       meta: BAZAAR_META.tokenAudit,
+      hasProvidedParams: () => Boolean(url.searchParams.get("address")),
       validate: () => (isValidAddress(url.searchParams.get("address")) ? null : "Missing or invalid query param: address (0x + 40 hex)"),
       execute: () => runTokenAudit(url.searchParams.get("address"), rpcUrl, fetchFn),
     },
     "/v1/base/decode-calldata": {
       meta: BAZAAR_META.decodeCalldata,
+      hasProvidedParams: () => Boolean(url.searchParams.get("data")),
       validate: () => (isValidHexData(url.searchParams.get("data")) ? null : "Missing or invalid query param: data (0x-prefixed hex calldata)"),
       execute: async () => decodeCalldataPayload(url.searchParams.get("data"), url.searchParams.get("to")),
     },
     "/v1/base/usdc-yields": {
       meta: BAZAAR_META.usdcYields,
+      hasProvidedParams: () => false,
       validate: () => null,
       execute: () => {
         const minTvl = Math.max(0, Number(url.searchParams.get("min_tvl") || 5_000_000));
@@ -1114,14 +1117,19 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
 
   const route = paidRoutes[url.pathname];
   if (route && request.method === "GET") {
-    const valErr = route.validate();
-    if (valErr) return jsonResponse({ error: valErr }, 400);
-
     const canonicalResourceUrl = `${url.origin}${url.pathname}`;
     const paymentHeader = request.headers.get("PAYMENT-SIGNATURE") || request.headers.get("X-PAYMENT");
+
     if (!paymentHeader) {
+      if (route.hasProvidedParams()) {
+        const valErr = route.validate();
+        if (valErr) return jsonResponse({ error: valErr }, 400);
+      }
       return paymentRequiredResponse(canonicalResourceUrl, route.meta);
     }
+
+    const valErr = route.validate();
+    if (valErr) return jsonResponse({ error: valErr }, 400);
 
     const settlement = await verifyAndSettle(paymentHeader, canonicalResourceUrl, route.meta, facilitatorUrl, fetchFn);
     if (!settlement.ok) {
