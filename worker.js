@@ -708,10 +708,16 @@ async function verifyAndSettle(paymentInput, resourceUrl, meta, facilitatorUrl, 
 
 const MCP_TOOLS = [
   {
-    name: "base_gas_and_eth_price",
-    description: "Free discovery tool: returns live Base Mainnet block number, gas price in Gwei, ETH/USD spot price, and estimated ERC-20 transfer cost. Use this to check Base network conditions before submitting transactions.",
+    name: "base_bluechip_usdc_yields",
+    description: BAZAAR_META.usdcYields.description,
     annotations: { readOnlyHint: true, openWorldHint: true },
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    inputSchema: {
+      type: "object",
+      properties: {
+        min_tvl: { type: "number", description: "Minimum pool TVL in USD (default 5000000)" },
+        limit: { type: "integer", description: "Maximum pools to return (default 10)" },
+      },
+    },
   },
   {
     name: "audit_base_erc20",
@@ -737,16 +743,10 @@ const MCP_TOOLS = [
     },
   },
   {
-    name: "base_bluechip_usdc_yields",
-    description: BAZAAR_META.usdcYields.description,
+    name: "base_gas_and_eth_price",
+    description: "Free discovery tool: returns live Base Mainnet block number, gas price in Gwei, ETH/USD spot price, and estimated ERC-20 transfer cost. Use this to check Base network conditions before submitting transactions.",
     annotations: { readOnlyHint: true, openWorldHint: true },
-    inputSchema: {
-      type: "object",
-      properties: {
-        min_tvl: { type: "number", description: "Minimum pool TVL in USD (default 5000000)" },
-        limit: { type: "integer", description: "Maximum pools to return (default 10)" },
-      },
-    },
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
 ];
 
