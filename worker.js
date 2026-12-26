@@ -1,5 +1,5 @@
 /**
- * x402 Base Guard v0.1.3 — Paid Remote MCP Server + x402 v2 Base Mainnet Micro-API
+ * x402 Base Guard v0.1.4 — Paid Remote MCP Server + x402 v2 Base Mainnet Micro-API
  *
  * Built by Xiao Lin (Project 013: NewLife)
  * Runs natively on Deno Deploy (`deno_main.ts`), Cloudflare Workers (`wrangler.toml`), and Node.js.
@@ -11,9 +11,10 @@
 export const PAY_TO = "0x2433dAA9832b62AA506C3691EE40141b549a2f96";
 export const BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 export const BASE_NETWORK = "eip155:8453";
-export const VERSION = "0.1.3";
+export const VERSION = "0.1.4";
 const SERVER_DESCRIPTION = "Base Mainnet ERC-20 risk auditor, EVM calldata decoder & USDC yield radar (Remote MCP + x402).";
 export const DEFAULT_FACILITATOR = "https://facilitator.payai.network";
+export const FALLBACK_FACILITATOR = "https://facilitator.ultravioletadao.xyz";
 export const DEFAULT_BASE_RPC = "https://base-rpc.publicnode.com";
 export const BASE_RPC_FALLBACKS = [
   "https://base-rpc.publicnode.com",
@@ -650,7 +651,51 @@ function mcpPaymentRequiredResponse(id, resourceUrl, meta, params = {}) {
   );
 }
 
-async function verifyAndSettle(paymentInput, resourceUrl, meta, facilitatorUrl, fetchFn = fetch) {
+async function settleWithSingleFacilitator(facUrl, body, fetchFn) {
+  const headers = { "Content-Type": "application/json" };
+  let verifyRes;
+  try {
+    verifyRes = await fetchFn(`${facUrl}/verify`, { method: "POST", headers, body });
+  } catch (err) {
+    return { ok: false, retryable: true, detail: String(err) };
+  }
+  if (!verifyRes.ok) {
+    const txt = await verifyRes.text();
+    const retryable = verifyRes.status === 429 || verifyRes.status >= 500 || txt.includes("free_tier_exhausted");
+    return { ok: false, retryable, detail: txt };
+  }
+  const vData = await verifyRes.json();
+  if (vData.isValid === false || vData.valid === false) {
+    return { ok: false, retryable: JSON.stringify(vData).includes("free_tier_exhausted"), detail: vData };
+  }
+
+  let settleRes;
+  try {
+    settleRes = await fetchFn(`${facUrl}/settle`, { method: "POST", headers, body });
+  } catch (err) {
+    return { ok: false, retryable: true, detail: String(err) };
+  }
+  if (!settleRes.ok) {
+    const txt = await settleRes.text();
+    const retryable = settleRes.status === 429 || settleRes.status >= 500 || txt.includes("free_tier_exhausted");
+    return { ok: false, retryable, detail: txt };
+  }
+  const sData = await settleRes.json();
+  const ok = Boolean(sData.success || sData.settled || sData.valid || sData.transaction);
+  if (!ok) {
+    return { ok: false, retryable: JSON.stringify(sData).includes("free_tier_exhausted"), detail: sData };
+  }
+  return { ok: true, facilitator: facUrl, detail: sData };
+}
+
+export async function verifyAndSettle(
+  paymentInput,
+  resourceUrl,
+  meta,
+  facilitatorUrl,
+  fetchFn = fetch,
+  fallbackUrl = FALLBACK_FACILITATOR
+) {
   const paymentRequirements = {
     scheme: "exact",
     network: BASE_NETWORK,
@@ -686,24 +731,11 @@ async function verifyAndSettle(paymentInput, resourceUrl, meta, facilitatorUrl, 
     },
   });
 
-  const verifyRes = await fetchFn(`${facilitatorUrl}/verify`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body,
-  });
-  if (!verifyRes.ok) return { ok: false, detail: await verifyRes.text() };
-  const vData = await verifyRes.json();
-  if (vData.isValid === false || vData.valid === false) return { ok: false, detail: vData };
-
-  const settleRes = await fetchFn(`${facilitatorUrl}/settle`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body,
-  });
-  if (!settleRes.ok) return { ok: false, detail: await settleRes.text() };
-  const sData = await settleRes.json();
-  const ok = Boolean(sData.success || sData.settled || sData.valid || sData.transaction);
-  return { ok, detail: sData };
+  const primary = await settleWithSingleFacilitator(facilitatorUrl, body, fetchFn);
+  if (primary.ok || !primary.retryable || !fallbackUrl || fallbackUrl === facilitatorUrl) {
+    return primary;
+  }
+  return settleWithSingleFacilitator(fallbackUrl, body, fetchFn);
 }
 
 const MCP_TOOLS = [
@@ -939,7 +971,8 @@ async function handleMcpPost(request, env, rpcUrl, facilitatorUrl, fetchFn = fet
       return mcpPaymentRequiredResponse(id, resourceUrl, meta, params);
     }
 
-    const settlement = await verifyAndSettle(paymentInput, resourceUrl, meta, facilitatorUrl, fetchFn);
+    const fallbackUrl = (env && env.X402_FALLBACK_FACILITATOR) || FALLBACK_FACILITATOR;
+    const settlement = await verifyAndSettle(paymentInput, resourceUrl, meta, facilitatorUrl, fetchFn, fallbackUrl);
     if (!settlement.ok) {
       return jsonResponse({ jsonrpc: "2.0", id, error: { code: 402, message: "Invalid or unsettled x402 payment", data: settlement.detail } }, 402);
     }
@@ -982,12 +1015,13 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
   const url = new URL(request.url);
   const rpcUrl = (env && env.BASE_RPC_URL) || DEFAULT_BASE_RPC;
   const facilitatorUrl = (env && env.X402_FACILITATOR_URL) || DEFAULT_FACILITATOR;
+  const fallbackUrl = (env && env.X402_FALLBACK_FACILITATOR) || FALLBACK_FACILITATOR;
 
   if (url.pathname === "/health") {
     return jsonResponse({
       status: "ok",
       service: "x402-base-guard",
-      version: "0.1.3",
+      version: VERSION,
       x402Version: 2,
       mcpEndpoint: `${url.origin}/mcp`,
       network: BASE_NETWORK,
@@ -1131,7 +1165,7 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
     const valErr = route.validate();
     if (valErr) return jsonResponse({ error: valErr }, 400);
 
-    const settlement = await verifyAndSettle(paymentHeader, canonicalResourceUrl, route.meta, facilitatorUrl, fetchFn);
+    const settlement = await verifyAndSettle(paymentHeader, canonicalResourceUrl, route.meta, facilitatorUrl, fetchFn, fallbackUrl);
     if (!settlement.ok) {
       return jsonResponse({ error: "Invalid or unsettled x402 payment", detail: settlement.detail }, 402);
     }
